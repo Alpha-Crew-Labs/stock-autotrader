@@ -88,8 +88,8 @@ def test_v7_settings_defaults_and_validation(tmp_path):
     cfg = settings.load()
     st = cfg["strategy"]
     assert st["entry_mode"] == "pullback_v7"
-    assert st["target_risk"] == pytest.approx(0.018)
-    assert st["max_pos_weight"] == pytest.approx(0.11)
+    assert st["target_risk"] == pytest.approx(0.024)
+    assert st["max_pos_weight"] == pytest.approx(0.15)
     assert st["vol_targeting"] is True
     assert st["target_mkt_vol"] == pytest.approx(0.16)
     assert st["vol_scale_min"] == pytest.approx(0.35)

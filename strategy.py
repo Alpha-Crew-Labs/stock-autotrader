@@ -78,8 +78,10 @@ def market_regime(
     vol_ratio_max: float | None = 1.50,
     yellow_mult: float = 0.50,
     vol_targeting: bool = True,
+    sma200_slope_window: int | None = 20,
+    sma200_slope_mult: float = 0.25,
 ) -> dict:
-    """벤치마크 종가 기준 v8 통합 레짐 판정 (200일선 · 50일선 노란불 · VolRatio 크래시 브레이크 · 변동성 타게팅).
+    """벤치마크 종가 기준 v9 통합 레짐 판정 (200일선 · 50일선 노란불 · 200일선 기울기 감속 · VolRatio 크래시 브레이크 · 변동성 타게팅).
 
     모든 지표는 `bench_close.iloc[-1]` 이전의 순수 과거 데이터만 사용한다.
     """
@@ -87,6 +89,8 @@ def market_regime(
         return {
             "mkt_on": False,
             "above50": False,
+            "sma200_rising": False,
+            "sma200_slope_down": False,
             "vol20": None,
             "vol60": None,
             "vol_ratio": 1.0,
@@ -97,10 +101,20 @@ def market_regime(
             "label": "OFF",
         }
     last_c = _finite(bench_close.iloc[-1])
-    sma200 = _finite(bench_close.rolling(200).mean().iloc[-1])
+    sma200_s = bench_close.rolling(200).mean()
+    sma200 = _finite(sma200_s.iloc[-1])
     sma50 = _finite(bench_close.rolling(50).mean().iloc[-1])
     mkt_on = bool(last_c is not None and sma200 is not None and last_c > sma200)
     above50 = bool(last_c is not None and sma50 is not None and last_c > sma50)
+
+    if sma200_slope_window is not None and int(sma200_slope_window) > 0:
+        sw = int(sma200_slope_window)
+        prev_sma200 = _finite(sma200_s.iloc[-1 - sw]) if len(sma200_s) > sw else None
+        sma200_rising = bool(sma200 is not None and prev_sma200 is not None and sma200 > prev_sma200)
+        slope_active = True
+    else:
+        sma200_rising = True
+        slope_active = False
 
     rets = bench_close.pct_change()
     vol20 = _finite((rets.rolling(20).std() * np.sqrt(252.0)).iloc[-1])
@@ -110,6 +124,8 @@ def market_regime(
     vol_scale = market_vol_scale(bench_close, target_vol=target_vol, lo=lo, hi=hi) if vol_targeting else 1.0
     yellow_light = bool(mkt_on and (not above50))
     ym = float(yellow_mult)
+    sm = float(sma200_slope_mult)
+    slope_down = bool(mkt_on and (not vol_brake) and slope_active and (not sma200_rising) and sm < 1.0)
 
     if not mkt_on:
         regime_scale = 0.0
@@ -117,16 +133,22 @@ def market_regime(
     elif vol_brake:
         regime_scale = 0.0
         label = "BRAKE(VolRatio)"
-    elif yellow_light:
-        regime_scale = float(vol_scale * ym)
-        label = f"YELLOW(x{ym:.2f})"
     else:
-        regime_scale = float(vol_scale)
-        label = "ON"
+        mult = ym if yellow_light else 1.0
+        if slope_down:
+            mult *= sm
+            label = f"YELLOW+SLOPE(x{mult:.2f})" if yellow_light else f"SLOPE(x{sm:.2f})"
+        elif yellow_light:
+            label = f"YELLOW(x{ym:.2f})"
+        else:
+            label = "ON"
+        regime_scale = float(vol_scale * mult)
 
     return {
         "mkt_on": mkt_on,
         "above50": above50,
+        "sma200_rising": sma200_rising,
+        "sma200_slope_down": slope_down,
         "vol20": vol20,
         "vol60": vol60,
         "vol_ratio": float(vol_ratio),
@@ -211,7 +233,7 @@ def check_entry(
     vol_brake: bool = False,
 ) -> tuple[bool, str]:
     """신규 매수 진입 여부와 사유 라벨을 반환한다."""
-    if entry_mode in ("pullback_v8", "pullback_v7"):
+    if entry_mode in ("pullback_v9", "pullback_v8", "pullback_v7"):
         if not bool(last.get("PULLBACK_V7", False)):
             return False, ""
         if not mkt_on:
@@ -245,8 +267,8 @@ def check_entry(
 def inverse_vol_amount(
     equity: float,
     vol20: float | None,
-    target_risk: float = 0.018,
-    max_pos_weight: float = 0.11,
+    target_risk: float = 0.024,
+    max_pos_weight: float = 0.15,
     vol_scale: float = 1.0,
 ) -> float:
     """역변동성(Inverse Volatility) + 시장 변동성 타게팅 포지션 금액을 계산한다."""

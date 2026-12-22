@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 HERE = Path(__file__).parent
-# 백테스트(2016~2026, 시총상위200 v8 StochRSI+IBS+VT+VolBrake+YellowLight+CashPark) 기대치 — 실전 성과 비교용
+# 백테스트(2016~2026, 시총상위200 v9 StochRSI+IBS+VT+VolBrake+YellowLight+SMA200Slope+CashPark) 기대치 — 실전 성과 비교용
 EXPECT = {"승률%": 62.5, "거래당 평균%": 3.88, "PF": 1.72, "평균 보유일": 22.6}
 
 
@@ -127,7 +127,7 @@ def build(state: dict, snap: dict, k200_close: pd.Series, out_dir: Path | str) -
     reg_lbl = snap.get("regime_label")
     if reg_lbl == "BRAKE(VolRatio)":
         mkt_txt = "BRAKE · 변동성 브레이크"
-    elif reg_lbl and str(reg_lbl).startswith("YELLOW"):
+    elif reg_lbl and ("YELLOW" in str(reg_lbl) or "SLOPE" in str(reg_lbl)):
         mkt_txt = f"ON · 매수 가능 ({html.escape(str(reg_lbl))})"
     else:
         mkt_txt = "ON · 매수 가능" if snap["mkt_on"] else "OFF · 신규매수 중지"
@@ -283,7 +283,7 @@ th{{color:var(--ink2);font-weight:600;font-size:12px}}ul.hl,ul.log{{list-style:n
 #tip{{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;display:none;box-shadow:0 2px 8px #0002}}
 </style></head><body><main>
 <h1>주식 자동매매 — 모의 장부</h1>
-<p class="sub">v8 ({html.escape(market)} · {html.escape(entry_mode)} · {html.escape(exit_mode)} · {html.escape(rank_by)} · {html.escape(sizing)}{html.escape(vol_txt)}) · 모드 {html.escape(str(snap.get('mode', 'paper')))} · 기준일 {html.escape(str(snap['asof']))} · 마지막 실행 {html.escape(str(snap.get('last_run','')))}</p>
+<p class="sub">v9 ({html.escape(market)} · {html.escape(entry_mode)} · {html.escape(exit_mode)} · {html.escape(rank_by)} · {html.escape(sizing)}{html.escape(vol_txt)}) · 모드 {html.escape(str(snap.get('mode', 'paper')))} · 기준일 {html.escape(str(snap['asof']))} · 마지막 실행 {html.escape(str(snap.get('last_run','')))}</p>
 <div class="tiles">
 <div class="tile"><div class="k">평가자산</div><div class="v">{_money(equity, cur)}</div></div>
 <div class="tile"><div class="k">누적 수익률</div><div class="v">{ret:+.2f}%</div></div>
