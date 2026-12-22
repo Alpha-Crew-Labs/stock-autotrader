@@ -1,15 +1,15 @@
-r"""매일 장 마감 후 실행(16:10~): v8 멀티마켓(KR·US) 신호 -> 단기채 현금파킹/장부 갱신 -> 내일 아침 주문(대기) 생성
+r"""매일 장 마감 후 실행(16:10~): v9 멀티마켓(KR·US) 신호 -> 단기채 현금파킹/장부 갱신 -> 내일 아침 주문(대기) 생성
 
 모드(config.json mode): paper = 모의 장부 시가 체결 / mock·live = 증권사 잔고 맞춤(reconcile, 읽기 전용)
 아침 주문 전송은 run_orders.py. 손실 한도 초과 시 KILL_SWITCH 자동 생성(mock·live).
 
-흐름 (v8 최종본: v7 신호 + VolRatio 크래시 브레이크 + 노란불 0.5x + 단기채 현금파킹)
+흐름 (v9 최종 완성본: v7 신호 + VolRatio 크래시 브레이크 + 노란불 0.5x + SMA200 기울기 감속 0.25x + 단기채 현금파킹)
  1) 지난 실행에서 만든 '대기 주문'을 오늘 시가로 체결 처리 (모의 장부, 필요 시 단기채 ETF 선매도 후 유휴현금 재파킹)
- 2) 시장 레짐 판정 (`strategy.market_regime`): 200일선, 50일선 노란불(0.5x), Vol20/Vol60>1.50 브레이크, 변동성 타게팅(0.35~1.25x)
+ 2) 시장 레짐 판정 (`strategy.market_regime`): 200일선, 50일선 노란불(0.5x), 200일선 기울기 하락 감속(0.25x), Vol20/Vol60>1.50 브레이크, 변동성 타게팅(0.35~1.25x)
  3) 관심종목 + 보유종목의 일봉으로 신호 계산 (`strategy.py` 단일 진실 공급원)
     - 신규 매수(v7/v8): 정배열(Close>SMA200 & SMA50>SMA200) + (StochRSI<15 | (IBS<0.20 & Close<SMA5)) & ~VOL_SPIKE_DN
     - 후보 순위: Clenow90(90일 회귀추세*R^2) 높은 순
-    - 포지션 사이징: 역변동성(target_risk=0.018 * regime_scale, 단건 상한 11%)
+    - 포지션 사이징: 역변동성(target_risk=0.024 * regime_scale, 단건 상한 15%)
     - 매도(E3_atr): 이익 중 20일선 이탈 / 손실 중 -2.5*ATR14 또는 200일선 이탈
  4) 내일 시가에 낼 대기 주문 생성(같은 날 재실행 중복 방지) -> 원자적 저장
  5) 리포트 + dashboard/index.html (+ 선택적 Telegram 요약)
@@ -65,10 +65,10 @@ MARKET_CFG = {
     },
 }
 
-# 시장·전략별 백테스트 기대치 (universe200 / US 우량주 65, 2016~2026 v8 기준)
+# 시장·전략별 백테스트 기대치 (universe200 / US 우량주 65, 2016~2026 v9 기준)
 EXPECT_BY_MODE = {
     ("KR", "E3_atr"): {"승률%": 62.5, "거래당 평균%": 3.88, "PF": 1.72, "평균 보유일": 22.6},
-    ("US", "E3_atr"): {"승률%": 62.9, "거래당 평균%": 1.61, "PF": 1.77, "평균 보유일": 19.2},
+    ("US", "E3_atr"): {"승률%": 63.3, "거래당 평균%": 1.61, "PF": 1.77, "평균 보유일": 19.2},
     ("KR", "E3"): {"승률%": 38.1, "거래당 평균%": 1.27, "PF": 1.42, "평균 보유일": 11.1},
     ("US", "E3"): {"승률%": 42.1, "거래당 평균%": 0.18, "PF": 1.11, "평균 보유일": 11.0},
     ("KR", "E2"): {"승률%": 30.5, "거래당 평균%": 0.28, "PF": 1.08, "평균 보유일": 11.5},
@@ -377,10 +377,11 @@ def run_check(cfg: dict, market: str = "KR") -> int:
     print("=== 주식 자동매매 상태 점검 (--check) ===")
     print(f"- 시장/모드: {market} / {cfg['mode']} (live.enabled={bool(cfg['live'].get('enabled'))})")
     cp_code = strat.get("cash_park_etf_us" if market == "US" else "cash_park_etf_kr") or MARKET_CFG[market]["cash_park_etf"]
-    print(f"- 전략(v8): entry={strat['entry_mode']}, exit={strat['exit_mode']}, rank={strat['rank_by']}, "
+    print(f"- 전략(v9): entry={strat['entry_mode']}, exit={strat['exit_mode']}, rank={strat['rank_by']}, "
           f"sizing={strat['sizing']}(risk={strat['target_risk']}, cap={strat['max_pos_weight']}), "
           f"vol_target={strat.get('vol_targeting', True)}({strat.get('target_mkt_vol', 0.16)}, {strat.get('vol_scale_min', 0.35)}~{strat.get('vol_scale_max', 1.25)}), "
           f"vol_ratio_brake={strat.get('vol_ratio_brake', 1.50)}, yellow={strat.get('yellow_light_mult', 0.50)}, "
+          f"sma200_slope={strat.get('sma200_slope_window', 20)}d(x{strat.get('sma200_slope_mult', 0.25)}), "
           f"cash_park={strat.get('cash_park', True)}({cp_code}), units={cfg['units']}, max_pos={cfg['max_positions']}")
     print(f"- 키 설정(존재 여부): dart_api_key={bool(local_cfg.get('dart_api_key'))}, "
           f"kiwoom_mock={bool(local_cfg.get('kiwoom_mock_appkey'))}, "
@@ -439,8 +440,8 @@ def main():
     exit_mode = strat.get("exit_mode", "E3_atr")
     rank_by = strat.get("rank_by", "clenow")
     sizing = strat.get("sizing", "inverse_vol")
-    target_risk = float(strat.get("target_risk", 0.018))
-    max_pos_weight = float(strat.get("max_pos_weight", 0.11))
+    target_risk = float(strat.get("target_risk", 0.024))
+    max_pos_weight = float(strat.get("max_pos_weight", 0.15))
     vol_targeting = bool(strat.get("vol_targeting", True))
     target_mkt_vol = float(strat.get("target_mkt_vol", 0.16))
     vol_scale_min = float(strat.get("vol_scale_min", 0.35))
@@ -450,12 +451,15 @@ def main():
     vol_ratio_brake = strat.get("vol_ratio_brake", 1.50)
     vol_ratio_brake = float(vol_ratio_brake) if vol_ratio_brake is not None else None
     yellow_light_mult = float(strat.get("yellow_light_mult", 0.50))
+    sma200_slope_window = strat.get("sma200_slope_window", 20)
+    sma200_slope_window = int(sma200_slope_window) if sma200_slope_window is not None else None
+    sma200_slope_mult = float(strat.get("sma200_slope_mult", 0.25))
     cash_park_enabled = bool(strat.get("cash_park", True))
     cp_code = str(strat.get("cash_park_etf_us" if market == "US" else "cash_park_etf_kr") or m_info["cash_park_etf"]).strip()
     cp_buf = float(strat.get("cash_park_buffer_pct", 0.02))
     cp_db = float(strat.get("cash_park_deadband_pct", 0.05))
     etf_cost = float(m_info.get("etf_cost", 0.0005))
-    eval_units = 1 if (entry_mode in ("pullback_v8", "pullback_v7", "pullback_v6") or sizing == "inverse_vol") else units
+    eval_units = 1 if (entry_mode in ("pullback_v9", "pullback_v8", "pullback_v7", "pullback_v6") or sizing == "inverse_vol") else units
 
     s = load_state(cap0, path=state_path)
     wl = load_watchlist(a.top)
@@ -469,6 +473,8 @@ def main():
         vol_ratio_max=vol_ratio_brake,
         yellow_mult=yellow_light_mult,
         vol_targeting=vol_targeting,
+        sma200_slope_window=sma200_slope_window,
+        sma200_slope_mult=sma200_slope_mult,
     )
     mkt_on = reg["mkt_on"]
     vol_brake = reg["vol_brake"]
@@ -692,6 +698,7 @@ def main():
         "mkt_on": mkt_on,
         "vol_brake": vol_brake,
         "yellow_light": reg["yellow_light"],
+        "sma200_slope_down": reg["sma200_slope_down"],
     })
 
     # 손실 한도 (mock·live 는 KILL_SWITCH 자동 생성 -> 아침 주문 중지)
@@ -713,7 +720,7 @@ def main():
     cp_disp = f" / 현금파킹({cp_state.get('code', cp_code)} {cp_qty}주 {cp_val:,.2f}{cur})" if cp_qty > 0 else ""
     md = [
         f"# 일일 신호 {asof:%Y-%m-%d} ({market})",
-        f"- 모드: **{cfg['mode']}** · 전략(v8): **{entry_mode} / {exit_mode} / {rank_by} / {sizing}(x{eff_scale:.2f})**"
+        f"- 모드: **{cfg['mode']}** · 전략(v9): **{entry_mode} / {exit_mode} / {rank_by} / {sizing}(x{eff_scale:.2f})**"
         + (f" / ⛔ KILL_SWITCH: {kill}" if kill else ""),
         f"- 시장 레짐: **{reg['label']}** ({m_info['bench_name']} > 200d={mkt_on}, VolRatio={reg['vol_ratio']:.2f}, VT=x{v_scale:.2f})",
         f"- 평가자산 {equity:,.2f}{cur} (초기 {s['capital0']:,.2f}, {100*(equity/s['capital0']-1):+.2f}%) / 현금 {s['cash']:,.2f}{cur}{cp_disp} / 보유 {len(s['positions'])}종목",
@@ -746,6 +753,7 @@ def main():
         "vol_ratio": round(reg["vol_ratio"], 3),
         "vol_brake": vol_brake,
         "yellow_light": reg["yellow_light"],
+        "sma200_slope_down": reg["sma200_slope_down"],
         "mode": cfg["mode"],
         "kill": kill,
         "max_positions": max_pos,
